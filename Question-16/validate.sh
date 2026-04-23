@@ -1,75 +1,42 @@
-#!/bin/bash
-set -e
+#!/usr/bin/env bash
+set -euo pipefail
 
+NAMESPACE="relative"
 DEPLOYMENT="nodeport-deployment"
 SERVICE="nodeport-service"
-EXPECTED_NODEPORT="30080"
-EXPECTED_PORT="80"
 
-echo "Starting NodePort validation..."
+echo "Validating NodePort service task..."
 
-# -------------------------------------------------
-# 1. Deployment exists (any namespace)
-# -------------------------------------------------
-NS=$(kubectl get deploy -A --no-headers | awk '$2=="'"$DEPLOYMENT"'" {print $1}')
-
-if [ -z "$NS" ]; then
-  echo "FAIL: Deployment $DEPLOYMENT not found"
+kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" >/dev/null 2>&1 || {
+  echo "FAIL: Deployment $DEPLOYMENT not found in namespace $NAMESPACE"
   exit 1
-fi
+}
 
-echo "✓ Deployment found in namespace: $NS"
+PORT_NAME="$(kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" -o jsonpath='{.spec.template.spec.containers[0].ports[0].name}')"
+CONTAINER_PORT="$(kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" -o jsonpath='{.spec.template.spec.containers[0].ports[0].containerPort}')"
+PROTOCOL="$(kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" -o jsonpath='{.spec.template.spec.containers[0].ports[0].protocol}')"
 
-# -------------------------------------------------
-# 2. Deployment exposes container port 80/http/TCP
-# -------------------------------------------------
-kubectl get deploy "$DEPLOYMENT" -n "$NS" -o yaml | grep -q "containerPort: 80" \
-  || { echo "FAIL: containerPort 80 not found"; exit 1; }
+[[ "$PORT_NAME" == "http" ]] || { echo "FAIL: Deployment port name is $PORT_NAME, expected http"; exit 1; }
+[[ "$CONTAINER_PORT" == "80" ]] || { echo "FAIL: Deployment containerPort is $CONTAINER_PORT, expected 80"; exit 1; }
+[[ "$PROTOCOL" == "TCP" ]] || { echo "FAIL: Deployment port protocol is $PROTOCOL, expected TCP"; exit 1; }
 
-kubectl get deploy "$DEPLOYMENT" -n "$NS" -o yaml | grep -q "name: http" \
-  || { echo "FAIL: port name http not found"; exit 1; }
-
-kubectl get deploy "$DEPLOYMENT" -n "$NS" -o yaml | grep -q "protocol: TCP" \
-  || { echo "FAIL: protocol TCP not found"; exit 1; }
-
-echo "✓ Deployment exposes port 80/http/TCP"
-
-# -------------------------------------------------
-# 3. Service exists
-# -------------------------------------------------
-kubectl get svc "$SERVICE" -n "$NS" >/dev/null 2>&1 \
-  || { echo "FAIL: Service $SERVICE not found"; exit 1; }
-
-echo "✓ Service exists"
-
-# -------------------------------------------------
-# 4. Service type and ports
-# -------------------------------------------------
-TYPE=$(kubectl get svc "$SERVICE" -n "$NS" -o jsonpath='{.spec.type}')
-NODEPORT=$(kubectl get svc "$SERVICE" -n "$NS" -o jsonpath='{.spec.ports[0].nodePort}')
-PORT=$(kubectl get svc "$SERVICE" -n "$NS" -o jsonpath='{.spec.ports[0].port}')
-TARGETPORT=$(kubectl get svc "$SERVICE" -n "$NS" -o jsonpath='{.spec.ports[0].targetPort}')
-
-[ "$TYPE" = "NodePort" ] || { echo "FAIL: Service is not NodePort"; exit 1; }
-[ "$NODEPORT" = "$EXPECTED_NODEPORT" ] || { echo "FAIL: nodePort=$NODEPORT"; exit 1; }
-[ "$PORT" = "$EXPECTED_PORT" ] || { echo "FAIL: port=$PORT"; exit 1; }
-[ "$TARGETPORT" = "$EXPECTED_PORT" ] || { echo "FAIL: targetPort=$TARGETPORT"; exit 1; }
-
-echo "✓ Service ports correctly configured"
-
-# -------------------------------------------------
-# 5. Service actually exposes Pods (CORRECT METHOD)
-# -------------------------------------------------
-ENDPOINTS=$(kubectl get endpoints "$SERVICE" -n "$NS" -o jsonpath='{.subsets[*].addresses[*].ip}')
-
-if [ -z "$ENDPOINTS" ]; then
-  echo "FAIL: Service has no active endpoints (no pods exposed)"
+kubectl get service "$SERVICE" -n "$NAMESPACE" >/dev/null 2>&1 || {
+  echo "FAIL: Service $SERVICE not found in namespace $NAMESPACE"
   exit 1
-fi
+}
 
-COUNT=$(echo "$ENDPOINTS" | wc -w)
+TYPE="$(kubectl get service "$SERVICE" -n "$NAMESPACE" -o jsonpath='{.spec.type}')"
+NODEPORT="$(kubectl get service "$SERVICE" -n "$NAMESPACE" -o jsonpath='{.spec.ports[0].nodePort}')"
+PORT="$(kubectl get service "$SERVICE" -n "$NAMESPACE" -o jsonpath='{.spec.ports[0].port}')"
+TARGETPORT="$(kubectl get service "$SERVICE" -n "$NAMESPACE" -o jsonpath='{.spec.ports[0].targetPort}')"
+SELECTOR_APP="$(kubectl get service "$SERVICE" -n "$NAMESPACE" -o jsonpath='{.spec.selector.app}')"
+ENDPOINTS="$(kubectl get endpoints "$SERVICE" -n "$NAMESPACE" -o jsonpath='{.subsets[*].addresses[*].ip}')"
 
-echo "✓ Service exposes $COUNT pod endpoint(s)"
+[[ "$TYPE" == "NodePort" ]] || { echo "FAIL: Service type is $TYPE, expected NodePort"; exit 1; }
+[[ "$NODEPORT" == "30080" ]] || { echo "FAIL: Service nodePort is $NODEPORT, expected 30080"; exit 1; }
+[[ "$PORT" == "80" ]] || { echo "FAIL: Service port is $PORT, expected 80"; exit 1; }
+[[ "$TARGETPORT" == "80" ]] || { echo "FAIL: Service targetPort is $TARGETPORT, expected 80"; exit 1; }
+[[ "$SELECTOR_APP" == "$DEPLOYMENT" ]] || { echo "FAIL: Service selector app=$SELECTOR_APP, expected $DEPLOYMENT"; exit 1; }
+[[ -n "$ENDPOINTS" ]] || { echo "FAIL: Service does not expose any pod endpoints"; exit 1; }
 
-echo
-echo "SUCCESS: NodePort configuration is VALID"
+echo "SUCCESS: Question-16 validation passed"

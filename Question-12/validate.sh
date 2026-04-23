@@ -1,86 +1,75 @@
-#!/bin/bash
-
-set -e
+#!/usr/bin/env bash
+set -euo pipefail
 
 NAMESPACE="mariadb"
 PVC_NAME="mariadb"
 DEPLOYMENT="mariadb"
-EXPECTED_STORAGE="250Mi"
-EXPECTED_ACCESS="ReadWriteOnce"
+PV_NAME="mariadb-pv"
+DEPLOY_FILE="$HOME/mariadb-deploy.yaml"
 
-echo "Validating MariaDB recovery with persistent storage..."
+echo "Validating MariaDB recovery task..."
 
-# 1. Namespace exists
-kubectl get namespace "$NAMESPACE" >/dev/null 2>&1 \
-  || { echo "FAIL: Namespace $NAMESPACE does not exist"; exit 1; }
+kubectl get namespace "$NAMESPACE" >/dev/null 2>&1 || {
+  echo "FAIL: Namespace $NAMESPACE does not exist"
+  exit 1
+}
 
-echo "✓ Namespace exists"
+kubectl get pv "$PV_NAME" >/dev/null 2>&1 || {
+  echo "FAIL: PersistentVolume $PV_NAME does not exist"
+  exit 1
+}
 
-# 2. Exactly one PV exists
-PV_COUNT=$(kubectl get pv --no-headers | wc -l)
-[ "$PV_COUNT" -eq 1 ] \
-  || { echo "FAIL: Expected exactly 1 PV, found $PV_COUNT"; exit 1; }
+PV_CAPACITY="$(kubectl get pv "$PV_NAME" -o jsonpath='{.spec.capacity.storage}')"
+PV_RECLAIM="$(kubectl get pv "$PV_NAME" -o jsonpath='{.spec.persistentVolumeReclaimPolicy}')"
+PV_STORAGE_CLASS="$(kubectl get pv "$PV_NAME" -o jsonpath='{.spec.storageClassName}')"
+PV_CLAIM_NAME="$(kubectl get pv "$PV_NAME" -o jsonpath='{.spec.claimRef.name}')"
+PV_CLAIM_NAMESPACE="$(kubectl get pv "$PV_NAME" -o jsonpath='{.spec.claimRef.namespace}')"
 
-echo "✓ Single PersistentVolume exists"
+[[ "$PV_CAPACITY" == "250Mi" ]] || { echo "FAIL: PV capacity is $PV_CAPACITY, expected 250Mi"; exit 1; }
+[[ "$PV_RECLAIM" == "Retain" ]] || { echo "FAIL: PV reclaim policy is $PV_RECLAIM, expected Retain"; exit 1; }
+[[ -z "$PV_STORAGE_CLASS" ]] || { echo "FAIL: PV storageClassName should be empty, found '$PV_STORAGE_CLASS'"; exit 1; }
+[[ "$PV_CLAIM_NAME" == "$PVC_NAME" && "$PV_CLAIM_NAMESPACE" == "$NAMESPACE" ]] || {
+  echo "FAIL: PV is not rebound to $NAMESPACE/$PVC_NAME"
+  exit 1
+}
 
-# 3. PVC exists
-kubectl get pvc "$PVC_NAME" -n "$NAMESPACE" >/dev/null 2>&1 \
-  || { echo "FAIL: PVC $PVC_NAME not found"; exit 1; }
+kubectl get pvc "$PVC_NAME" -n "$NAMESPACE" >/dev/null 2>&1 || {
+  echo "FAIL: PVC $PVC_NAME not found in namespace $NAMESPACE"
+  exit 1
+}
 
-echo "✓ PVC exists"
+PVC_ACCESS="$(kubectl get pvc "$PVC_NAME" -n "$NAMESPACE" -o jsonpath='{.spec.accessModes[0]}')"
+PVC_STORAGE="$(kubectl get pvc "$PVC_NAME" -n "$NAMESPACE" -o jsonpath='{.spec.resources.requests.storage}')"
+PVC_STATUS="$(kubectl get pvc "$PVC_NAME" -n "$NAMESPACE" -o jsonpath='{.status.phase}')"
+PVC_STORAGE_CLASS="$(kubectl get pvc "$PVC_NAME" -n "$NAMESPACE" -o jsonpath='{.spec.storageClassName}')"
+BOUND_PV="$(kubectl get pvc "$PVC_NAME" -n "$NAMESPACE" -o jsonpath='{.spec.volumeName}')"
 
-# 4. PVC access mode
-ACCESS_MODE=$(kubectl get pvc "$PVC_NAME" -n "$NAMESPACE" \
-  -o jsonpath='{.spec.accessModes[0]}')
+[[ "$PVC_ACCESS" == "ReadWriteOnce" ]] || { echo "FAIL: PVC access mode is $PVC_ACCESS, expected ReadWriteOnce"; exit 1; }
+[[ "$PVC_STORAGE" == "250Mi" ]] || { echo "FAIL: PVC requested storage is $PVC_STORAGE, expected 250Mi"; exit 1; }
+[[ "$PVC_STATUS" == "Bound" ]] || { echo "FAIL: PVC status is $PVC_STATUS, expected Bound"; exit 1; }
+[[ -z "$PVC_STORAGE_CLASS" ]] || { echo "FAIL: PVC storageClassName should be empty, found '$PVC_STORAGE_CLASS'"; exit 1; }
+[[ "$BOUND_PV" == "$PV_NAME" ]] || { echo "FAIL: PVC is bound to $BOUND_PV, expected $PV_NAME"; exit 1; }
 
-[ "$ACCESS_MODE" = "$EXPECTED_ACCESS" ] \
-  || { echo "FAIL: accessMode=$ACCESS_MODE (expected $EXPECTED_ACCESS)"; exit 1; }
+[[ -s "$DEPLOY_FILE" ]] || { echo "FAIL: Deployment file $DEPLOY_FILE is missing or empty"; exit 1; }
+grep -q 'claimName: mariadb' "$DEPLOY_FILE" || { echo "FAIL: $DEPLOY_FILE does not reference claimName: mariadb"; exit 1; }
 
-echo "✓ PVC access mode correct"
+kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" >/dev/null 2>&1 || {
+  echo "FAIL: Deployment $DEPLOYMENT not found in namespace $NAMESPACE"
+  exit 1
+}
 
-# 5. PVC storage size
-STORAGE=$(kubectl get pvc "$PVC_NAME" -n "$NAMESPACE" \
-  -o jsonpath='{.spec.resources.requests.storage}')
+CLAIM="$(kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" -o jsonpath='{.spec.template.spec.volumes[*].persistentVolumeClaim.claimName}')"
+READY="$(kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" -o jsonpath='{.status.readyReplicas}')"
+DESIRED="$(kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" -o jsonpath='{.spec.replicas}')"
 
-[ "$STORAGE" = "$EXPECTED_STORAGE" ] \
-  || { echo "FAIL: storage=$STORAGE (expected $EXPECTED_STORAGE)"; exit 1; }
+echo "$CLAIM" | grep -qw "$PVC_NAME" || {
+  echo "FAIL: Deployment does not mount PVC $PVC_NAME"
+  exit 1
+}
 
-echo "✓ PVC storage size correct"
+[[ "$READY" == "$DESIRED" && -n "$DESIRED" ]] || {
+  echo "FAIL: Deployment is not stable (ready=$READY desired=$DESIRED)"
+  exit 1
+}
 
-# 6. PVC is bound
-STATUS=$(kubectl get pvc "$PVC_NAME" -n "$NAMESPACE" \
-  -o jsonpath='{.status.phase}')
-
-[ "$STATUS" = "Bound" ] \
-  || { echo "FAIL: PVC status=$STATUS (expected Bound)"; exit 1; }
-
-echo "✓ PVC is Bound"
-
-# 7. Deployment exists
-kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" >/dev/null 2>&1 \
-  || { echo "FAIL: Deployment $DEPLOYMENT not found"; exit 1; }
-
-echo "✓ Deployment exists"
-
-# 8. Deployment uses the PVC
-CLAIM=$(kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" \
-  -o jsonpath='{.spec.template.spec.volumes[*].persistentVolumeClaim.claimName}')
-
-echo "$CLAIM" | grep -qw "$PVC_NAME" \
-  || { echo "FAIL: Deployment does not reference PVC $PVC_NAME"; exit 1; }
-
-echo "✓ Deployment uses PVC"
-
-# 9. Deployment stability
-READY=$(kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" \
-  -o jsonpath='{.status.readyReplicas}')
-
-DESIRED=$(kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" \
-  -o jsonpath='{.spec.replicas}')
-
-[ "$READY" = "$DESIRED" ] \
-  || { echo "FAIL: Deployment not stable (ready=$READY desired=$DESIRED)"; exit 1; }
-
-echo "✓ Deployment is running and stable"
-
-echo "SUCCESS: MariaDB deployment successfully restored with preserved data"
+echo "SUCCESS: Question-12 validation passed"

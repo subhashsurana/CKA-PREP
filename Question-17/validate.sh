@@ -1,33 +1,49 @@
-#!/bin/bash
-set -e
+#!/usr/bin/env bash
+set -euo pipefail
 
-URL="https://ckaquestion.k8s.local"
+NAMESPACE="nginx-static"
+CONFIGMAP="nginx-config"
+SERVICE="nginx-service"
+HOSTNAME="ckaquestion.k8s.local"
+URL="https://$HOSTNAME"
 
-echo "Starting TLS validation..."
+echo "Validating TLS hardening task..."
 
-# -------------------------------------------------
-# 1. TLS 1.2 must FAIL
-# -------------------------------------------------
-echo "Checking TLS 1.2 (should fail)..."
-
-if curl -sk --tls-max 1.2 "$URL" >/dev/null 2>&1; then
-  echo "FAIL: TLS 1.2 connection succeeded (should be blocked)"
+kubectl get configmap "$CONFIGMAP" -n "$NAMESPACE" >/dev/null 2>&1 || {
+  echo "FAIL: ConfigMap $CONFIGMAP not found in namespace $NAMESPACE"
   exit 1
-else
-  echo "✓ TLS 1.2 correctly rejected"
+}
+
+CONFIG="$(kubectl get configmap "$CONFIGMAP" -n "$NAMESPACE" -o jsonpath='{.data.nginx\.conf}')"
+[[ "$CONFIG" == *"ssl_protocols TLSv1.3;"* ]] || {
+  echo "FAIL: ConfigMap does not restrict nginx to TLSv1.3 only"
+  exit 1
+}
+
+if [[ "$CONFIG" == *"TLSv1.2"* ]]; then
+  echo "FAIL: ConfigMap still contains TLSv1.2"
+  exit 1
 fi
 
-# -------------------------------------------------
-# 2. TLS 1.3 must SUCCEED
-# -------------------------------------------------
-echo "Checking TLS 1.3 (should succeed)..."
+kubectl get service "$SERVICE" -n "$NAMESPACE" >/dev/null 2>&1 || {
+  echo "FAIL: Service $SERVICE not found in namespace $NAMESPACE"
+  exit 1
+}
 
-if curl -sk --tlsv1.3 "$URL" >/dev/null 2>&1; then
-  echo "✓ TLS 1.3 connection succeeded"
-else
+SERVICE_IP="$(kubectl get service "$SERVICE" -n "$NAMESPACE" -o jsonpath='{.spec.clusterIP}')"
+grep -Eq "^[[:space:]]*$SERVICE_IP[[:space:]]+$HOSTNAME([[:space:]]|\$)" /etc/hosts || {
+  echo "FAIL: /etc/hosts does not map $HOSTNAME to service IP $SERVICE_IP"
+  exit 1
+}
+
+if curl -sk --tls-max 1.2 "$URL" >/dev/null 2>&1; then
+  echo "FAIL: TLS 1.2 connection succeeded and should have failed"
+  exit 1
+fi
+
+if ! curl -sk --tlsv1.3 "$URL" >/dev/null 2>&1; then
   echo "FAIL: TLS 1.3 connection failed"
   exit 1
 fi
 
-echo
-echo "SUCCESS: TLS configuration is valid"
+echo "SUCCESS: Question-17 validation passed"

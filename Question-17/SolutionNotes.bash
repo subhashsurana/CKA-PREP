@@ -4,9 +4,9 @@ k edit cm -n nginx-static nginx-config # remove TLSv1.2 from SSL protocols (remo
 
 # Step 2
 # We need to get the IP of the service
-k get svc -n nginx-static
+k get svc -n nginx-static nginx-service
 # We need to add this IP with the host name to /etc/hosts
-sudo echo 'x.x.x.x ckaquestion.k8s.local' >> /etc/hosts
+echo 'x.x.x.x ckaquestion.k8s.local' | sudo tee -a /etc/hosts >/dev/null
 # Check the hosts file has been updated the IP and host should be added to the bottom of the file
 sudo cat /etc/hosts
 

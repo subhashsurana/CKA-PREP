@@ -1,6 +1,6 @@
 # Step 1 install and start cri-dockerd
 # First we need to use dpkg to install the package
-dpkg -i cri-dockerd.deb
+sudo dpkg -i ~/cri-dockerd.deb
 
 # Now we need to enable the service
 sudo systemctl enable --now cri-docker.service

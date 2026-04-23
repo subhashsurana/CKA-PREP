@@ -10,10 +10,35 @@ https://www.youtube.com/watch?v=-rs3AoAVyXE&list=PLkDZsCgo3Isr4NB5cmyqG7OZwYEx5X
 ## Repository structure
 Each question has its own folder named `Question-X` (where X is the question number). A typical question folder contains:
 
-- `Question.bash` — The question text and a link to the associated video.
+- `Question.bash` or `Questions.bash` — The question text and a link to the associated video.
 - `LabSetUp.bash` — Executable bash script to prepare the Killercoda lab environment.
 - `SolutionNotes.bash` — Supplemental notes and hints to reach the solution.
 - `validate.sh` - Shell script to validate your exam in the test environment.
+
+## TUI launcher
+This repo now includes a terminal launcher at `./cka-prep-tui.sh` that:
+
+- Discovers every `Question-*` folder automatically
+- Handles both `Question.bash` and `Questions.bash`
+- Auto-runs `chmod +x` on question scripts before execution
+- Lets you load the question text, run lab setup, run validation, and view solution notes from one menu
+
+Start the TUI:
+
+```bash
+./cka-prep-tui.sh
+```
+
+Optional non-interactive commands:
+
+```bash
+./cka-prep-tui.sh --list
+./cka-prep-tui.sh --question 1 --action show
+./cka-prep-tui.sh --question 1 --action setup
+./cka-prep-tui.sh --question 1 --action validate
+./cka-prep-tui.sh --question 1 --action notes
+./cka-prep-tui.sh --question 1 --action chmod
+```
 
 ## How to use in Killercoda
 1. Open the CKA playground: https://killercoda.com/playgrounds/scenario/cka
@@ -21,23 +46,29 @@ Each question has its own folder named `Question-X` (where X is the question num
    ```
    git clone https://github.com/CameronMetcalfe22/CKA-PREP
    ```
-3. Make the desired question setup executable (example for Question 1):
+3. Launch the TUI and select the question you want to work on:
    ```
-   chmod +x CKA-PREP/Question-1/LabSetUp.bash
+   ./CKA-PREP/cka-prep-tui.sh
    ```
-   Change `Question-1` to the question number you want (e.g., `Question-8`).
-4. Run the setup script:
-   ```
-   ./CKA-PREP/Question-1/LabSetUp.bash
-   ```
-   Change the number to your chosen question (e.g., `./CKA-PREP/Question-8/LabSetUp.bash`).
+   The launcher will enable execute permissions automatically before running scripts.
+4. Run the setup action for the selected question.
 5. Allow the script to complete — once finished, the Killercoda lab will be set up and ready for you to tackle the question.
 
+Manual flow is still available if you want it:
+
+```bash
+chmod +x CKA-PREP/Question-1/LabSetUp.bash
+./CKA-PREP/Question-1/LabSetUp.bash
+```
+
+Change `Question-1` to the question number you want (for example, `Question-8`).
+
 ## Questions
-Each `Question-X` folder contains the lab task under `Question.bash` which includes a link to the corresponding youtube video. Note that the lab files may intentionally vary in names, namespaces, or resource identifiers compared to the video — this is to align more closely with typical exam phrasing. Always treat the question text in the repo as the authoritative task.
+Each `Question-X` folder contains the lab task under `Question.bash` or `Questions.bash`, including a link to the corresponding youtube video. Note that the lab files may intentionally vary in names, namespaces, or resource identifiers compared to the video — this is to align more closely with typical exam phrasing. Always treat the question text in the repo as the authoritative task.
 
 ## Validate Your Answers
-Once you have completed solving the question, use the validate.sh script in each folder to valdate against your solutions in the test environment. To run the script
+Once you have completed solving the question, use the TUI validate action or run the validator manually:
+
 ```bash
 chmod +x validate.sh
 ./validate.sh

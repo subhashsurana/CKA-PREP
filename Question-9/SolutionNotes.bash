@@ -8,7 +8,7 @@ cat /root/network-policies/network-policy-2.yaml
 # Wasn't mentioned in the question so that is too permissive
 
 # Step 3 Inspect file 3
-cat /root/network-policies/network-policy-2.yaml
+cat /root/network-policies/network-policy-3.yaml
 # File three only allows frontend traffic from the frontend namespace and pods labelled front end. We
 # need to check the labels on the frontend deployment pods
 k get po -n frontend --show-labels
@@ -16,4 +16,4 @@ k get po -n frontend --show-labels
 # the traffic we want
 
 # Step 4 Apply the file
-k apply -f /root/network-policies/network-policy3.yaml
+k apply -f /root/network-policies/network-policy-3.yaml

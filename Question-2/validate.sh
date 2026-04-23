@@ -1,65 +1,79 @@
-#!/bin/bash
-
-# Validator script for Question: SideCar
-# Validates the wordpress deployment configuration
-
-set -e
+#!/usr/bin/env bash
+set -euo pipefail
 
 DEPLOYMENT="wordpress"
 NAMESPACE="default"
 PASS=true
 
-# Check if deployment exists
+fail() {
+  echo "FAIL: $1"
+  PASS=false
+}
+
+pass() {
+  echo "PASS: $1"
+}
+
+echo "Validating sidecar deployment changes..."
+
 if ! kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" >/dev/null 2>&1; then
-  echo "❌ Deployment '$DEPLOYMENT' not found in namespace '$NAMESPACE'"
+  echo "FAIL: Deployment $DEPLOYMENT not found in namespace $NAMESPACE"
   exit 1
 fi
 
-# Check for sidecar container
-if ! kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" -o jsonpath='{.spec.template.spec.containers[*].name}' | grep -qw "sidecar"; then
-  echo "❌ Sidecar container 'sidecar' not found in deployment"
-  PASS=false
+CONTAINERS="$(kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" -o jsonpath='{.spec.template.spec.containers[*].name}')"
+if [[ " $CONTAINERS " == *" sidecar "* ]]; then
+  pass "Sidecar container exists"
+else
+  fail "Sidecar container named sidecar is missing"
 fi
 
-# Check image of sidecar
-IMAGE=$(kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" -o jsonpath='{.spec.template.spec.containers[?(@.name=="sidecar")].image}')
-if [[ "$IMAGE" != "busybox:stable" ]]; then
-  echo "❌ Sidecar image should be 'busybox:stable' but found '$IMAGE'"
-  PASS=false
+IMAGE="$(kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" -o jsonpath='{.spec.template.spec.containers[?(@.name=="sidecar")].image}')"
+if [[ "$IMAGE" == "busybox:stable" ]]; then
+  pass "Sidecar uses busybox:stable"
+else
+  fail "Sidecar image is $IMAGE, expected busybox:stable"
 fi
 
-# Check command
-CMD=$(kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" -o jsonpath='{.spec.template.spec.containers[?(@.name=="sidecar")].command}')
-if [[ "$CMD" != *"/bin/sh"* || "$CMD" != *"tail -f /var/log/wordpress.log"* ]]; then
-  echo "❌ Sidecar command incorrect. Expected: '/bin/sh -c tail -f /var/log/wordpress.log'"
-  PASS=false
+SIDECAR_CMD="$(kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" -o jsonpath='{.spec.template.spec.containers[?(@.name=="sidecar")].command[*]} {.spec.template.spec.containers[?(@.name=="sidecar")].args[*]}')"
+if [[ "$SIDECAR_CMD" == *"/bin/sh"* && "$SIDECAR_CMD" == *"tail -f /var/log/wordpress.log"* ]]; then
+  pass "Sidecar command tails /var/log/wordpress.log"
+else
+  fail "Sidecar command does not match '/bin/sh -c tail -f /var/log/wordpress.log'"
 fi
 
-# Check volume mounts for /var/log
-MOUNT_PATH=$(kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" -o jsonpath='{.spec.template.spec.containers[?(@.name=="sidecar")].volumeMounts[*].mountPath}')
-if [[ "$MOUNT_PATH" != *"/var/log"* ]]; then
-  echo "❌ Sidecar does not have /var/log volume mounted"
-  PASS=false
+EMPTYDIR_VOLUME="$(kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" -o jsonpath='{.spec.template.spec.volumes[?(@.emptyDir)].name}')"
+if [[ -n "$EMPTYDIR_VOLUME" ]]; then
+  pass "Deployment defines an emptyDir volume for shared logs"
+else
+  fail "Deployment does not define an emptyDir log volume"
 fi
 
-# Check that the main container also mounts /var/log (shared volume)
-MAIN_MOUNT=$(kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" -o jsonpath='{.spec.template.spec.containers[?(@.name!="sidecar")].volumeMounts[*].mountPath}')
-if [[ "$MAIN_MOUNT" != *"/var/log"* ]]; then
-  echo "❌ Main container does not share /var/log volume with sidecar"
-  PASS=false
+MAIN_MOUNT_NAME="$(kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" -o jsonpath='{.spec.template.spec.containers[?(@.name=="wordpress")].volumeMounts[?(@.mountPath=="/var/log")].name}')"
+SIDECAR_MOUNT_NAME="$(kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" -o jsonpath='{.spec.template.spec.containers[?(@.name=="sidecar")].volumeMounts[?(@.mountPath=="/var/log")].name}')"
+
+if [[ -n "$MAIN_MOUNT_NAME" ]]; then
+  pass "Main container mounts /var/log"
+else
+  fail "Main container does not mount /var/log"
 fi
 
-# Check that volume exists in pod spec
-VOLUME=$(kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" -o jsonpath='{.spec.template.spec.volumes[*].name}')
-if [[ -z "$VOLUME" ]]; then
-  echo "❌ No volume defined in pod spec"
-  PASS=false
+if [[ -n "$SIDECAR_MOUNT_NAME" ]]; then
+  pass "Sidecar mounts /var/log"
+else
+  fail "Sidecar does not mount /var/log"
+fi
+
+if [[ -n "$EMPTYDIR_VOLUME" && "$MAIN_MOUNT_NAME" == "$EMPTYDIR_VOLUME" && "$SIDECAR_MOUNT_NAME" == "$EMPTYDIR_VOLUME" ]]; then
+  pass "Main container and sidecar share the same emptyDir volume"
+else
+  fail "Containers are not sharing the same emptyDir volume at /var/log"
 fi
 
 if [[ "$PASS" == true ]]; then
-  echo "✅ Validation Passed: Sidecar container correctly configured in $DEPLOYMENT"
+  echo "SUCCESS: Question-2 validation passed"
   exit 0
-else
-  echo "❌ Validation Failed: Please review the errors above."
-  exit 1
 fi
+
+echo "FAILURE: Question-2 validation failed"
+exit 1

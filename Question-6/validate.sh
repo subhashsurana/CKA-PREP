@@ -1,62 +1,42 @@
-#!/bin/bash
-# Validator script for the "high-priority" PriorityClass CKA task
-# Tasks checked:
-# 1. Ensure PriorityClass 'high-priority' exists.
-# 2. Ensure its value = (max existing user-defined PriorityClass value) - 1.
-# 3. Ensure deployment 'busybox-logger' in 'priority' namespace uses it.
-
-set -e
+#!/usr/bin/env bash
+set -euo pipefail
 
 DEPLOYMENT="busybox-logger"
 NAMESPACE="priority"
 PC_NAME="high-priority"
 
-echo "🔍 Validating PriorityClass and Deployment setup..."
+echo "Validating PriorityClass setup..."
 
-# Get all user-defined PriorityClasses (exclude system ones)
-user_pcs=$(kubectl get priorityclass -o jsonpath='{range .items[*]}{.metadata.name}{"="}{.value}{"\n"}{end}' | grep -vE 'system-cluster-critical|system-node-critical' || true)
+kubectl get priorityclass "$PC_NAME" >/dev/null 2>&1 || {
+  echo "FAIL: PriorityClass $PC_NAME not found"
+  exit 1
+}
 
-if [[ -z "$user_pcs" ]]; then
-  echo "❌ No user-defined PriorityClasses found in cluster."
+BASELINE_CLASSES="$(kubectl get priorityclass -o jsonpath='{range .items[*]}{.metadata.name}{"="}{.value}{"\n"}{end}' | grep -vE '^(system-cluster-critical|system-node-critical|'"$PC_NAME"')=')"
+
+if [[ -z "$BASELINE_CLASSES" ]]; then
+  echo "FAIL: No baseline user-defined PriorityClasses were found to compare against"
   exit 1
 fi
 
-# Find highest value among user-defined PCs
-highest_value=$(echo "$user_pcs" | awk -F= '{print $2}' | sort -nr | head -1)
+HIGHEST_BASELINE="$(echo "$BASELINE_CLASSES" | awk -F= '{print $2}' | sort -nr | head -n1)"
+EXPECTED_VALUE=$((HIGHEST_BASELINE - 1))
+ACTUAL_VALUE="$(kubectl get priorityclass "$PC_NAME" -o jsonpath='{.value}')"
 
-# Verify 'high-priority' exists
-if ! kubectl get priorityclass "$PC_NAME" &>/dev/null; then
-  echo "❌ PriorityClass '$PC_NAME' not found."
+if [[ "$ACTUAL_VALUE" != "$EXPECTED_VALUE" ]]; then
+  echo "FAIL: PriorityClass $PC_NAME has value $ACTUAL_VALUE, expected $EXPECTED_VALUE"
   exit 1
 fi
 
-# Get its value
-pc_value=$(kubectl get priorityclass "$PC_NAME" -o jsonpath='{.value}')
-
-# Expected = highest - 1
-expected_value=$((highest_value - 1))
-
-if [[ "$pc_value" -ne "$expected_value" ]]; then
-  echo "❌ '$PC_NAME' has value $pc_value, expected $expected_value (one less than highest user-defined PC: $highest_value)."
+kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" >/dev/null 2>&1 || {
+  echo "FAIL: Deployment $DEPLOYMENT not found in namespace $NAMESPACE"
   exit 1
-else
-  echo "✅ '$PC_NAME' value is correct: $pc_value (one less than $highest_value)."
-fi
+}
 
-# Verify Deployment uses this PriorityClass
-if ! kubectl get deploy "$DEPLOYMENT" -n "$NAMESPACE" &>/dev/null; then
-  echo "❌ Deployment '$DEPLOYMENT' not found in namespace '$NAMESPACE'."
+DEPLOYMENT_PC="$(kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" -o jsonpath='{.spec.template.spec.priorityClassName}')"
+if [[ "$DEPLOYMENT_PC" != "$PC_NAME" ]]; then
+  echo "FAIL: Deployment uses priorityClassName=$DEPLOYMENT_PC, expected $PC_NAME"
   exit 1
 fi
 
-dep_pc=$(kubectl get deploy "$DEPLOYMENT" -n "$NAMESPACE" -o jsonpath='{.spec.template.spec.priorityClassName}')
-
-if [[ "$dep_pc" != "$PC_NAME" ]]; then
-  echo "❌ Deployment '$DEPLOYMENT' in '$NAMESPACE' uses '$dep_pc', expected '$PC_NAME'."
-  exit 1
-else
-  echo "✅ Deployment '$DEPLOYMENT' in '$NAMESPACE' uses the correct PriorityClass: $dep_pc"
-fi
-
-echo "🎉 All validations passed successfully!"
-exit 0
+echo "SUCCESS: Question-6 validation passed"

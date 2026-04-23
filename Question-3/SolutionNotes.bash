@@ -51,7 +51,7 @@ spec:
         value: /                  # We see the path from the ingress description
     backendRefs:
     - name: web-service           # Name and port need to match the service we have
-      port: 80.
+      port: 80
 # apply it
 k apply -f http.yaml
 
